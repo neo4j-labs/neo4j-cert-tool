@@ -1,0 +1,29 @@
+name: Dependabot auto-merge
+
+# Code scanning's default setup cannot analyze Dependabot pull requests (it reports
+# "configurations not found" and stays neutral), so the ProtectMain ruleset's required
+# status checks can never be satisfied by one. Dependabot pull requests therefore bypass
+# the ruleset (bypass actor: the Dependabot integration), and this workflow restores the
+# gating the bypass removes: auto-merge is enabled only after CI has fully passed.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+# Least privilege: enabling auto-merge only needs to write pull requests.
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  automerge:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      startsWith(github.event.workflow_run.head_branch, 'dependabot/')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Enable auto-merge for the Dependabot pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: gh pr merge --repo "$GITHUB_REPOSITORY" --squash --auto "$BRANCH"
