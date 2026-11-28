@@ -1,18 +1,16 @@
 name: Dependabot auto-merge
 
-# Code scanning's default setup cannot analyze Dependabot pull requests (it reports
-# "configurations not found" and stays neutral), so the ProtectMain ruleset's required
-# status checks can never be satisfied by one. Dependabot pull requests therefore bypass
-# the ruleset (bypass actor: the Dependabot integration), and this workflow restores the
-# gating the bypass removes: auto-merge is enabled only after CI has fully passed.
+# Auto-merge is enabled for Dependabot pull requests only after CI has fully passed. The
+# ProtectMain ruleset gates every merge on the required status checks.
 on:
   workflow_run:
     workflows: [CI]
     types: [completed]
 
-# Least privilege: enabling auto-merge only needs to write pull requests.
+# Least privilege: the auto-merge mutation is refused with contents: read, so contents:
+# write is required; no code is checked out or executed from the pull request.
 permissions:
-  contents: read
+  contents: write
   pull-requests: write
 
 jobs:
