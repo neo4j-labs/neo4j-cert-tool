@@ -59,7 +59,7 @@ class SignatureAlgorithmTest {
     @DisplayName("a key of unsupported type is refused, not signed with some default")
     void unsupportedKeysAreRefused() throws Exception {
         KeyPairGenerator generator = KeyPairGenerator.getInstance("DSA");
-        generator.initialize(1024, random);
+        generator.initialize(2048, random);
 
         assertThrows(
                 IllegalArgumentException.class,
