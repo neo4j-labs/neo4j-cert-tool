@@ -1,6 +1,6 @@
 ---
 name: neo4j-cert-tool
-description: Generate and verify TLS certificates (CA, intermediate, self-signed) for Neo4j 2025.x clusters with the neo4j-cert-tool CLI. Use when a user asks for Neo4j TLS setup, cluster certificates, encrypted Bolt/HTTPS configuration, or certificate rotation.
+description: Generate and verify TLS certificates (CA, intermediate, self-signed) for Neo4j 2025.x, 2026.x and 2027.x clusters with the neo4j-cert-tool CLI. Use when a user asks for Neo4j TLS setup, cluster certificates, encrypted Bolt/HTTPS configuration, or certificate rotation.
 ---
 
 # neo4j-cert-tool

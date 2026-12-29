@@ -1,6 +1,6 @@
 # neo4j-cert-tool
 
-Generates TLS certificates (AKA SSL Certs) for a Neo4j 2025.x or 2026.x cluster, in the layout and format the database
+Generates TLS certificates (AKA SSL Certs) for a Neo4j 2025.x, 2026.x or 2027.x cluster, in the layout and format the database
 expects, with encrypted private keys and the file permissions Neo4j documents.  
 This tool works both with Community Edition as well as Enterprise Edition of Neo4j.
 
@@ -711,7 +711,7 @@ docker run -d --name neo4j \
 
 ## What the certificates contain
 
-Matched to what Neo4j 2025.x requires:
+Matched to what Neo4j 2025.x and later require:
 
 - **X.509 v3, PEM encoded.** Private keys are PKCS#8, never the PKCS#1 form Neo4j deprecates.
 - **`subjectAlternativeName`** holds every DNS name and IP address given for the node. Neo4j turns
