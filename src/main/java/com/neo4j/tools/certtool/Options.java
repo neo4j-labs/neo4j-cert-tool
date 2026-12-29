@@ -49,6 +49,7 @@ import java.util.Set;
  * @param agents the agents to operate on, from {@code --agent}; empty means every detected one
  * @param refreshCatalog force a catalog fetch before consulting it
  * @param noUpdateCheck suppress the automatic once-a-day update-availability notice
+ * @param verbose print diagnostic detail for otherwise quiet best-effort behaviour
  */
 public record Options(
         Command command,
@@ -85,7 +86,8 @@ public record Options(
         boolean skillAll,
         List<String> agents,
         boolean refreshCatalog,
-        boolean noUpdateCheck) {
+        boolean noUpdateCheck,
+        boolean verbose) {
 
     /** What the tool was asked to do. */
     public enum Command {
@@ -198,6 +200,7 @@ public record Options(
                 Optional.empty(),
                 false,
                 List.of(),
+                false,
                 false,
                 false);
     }

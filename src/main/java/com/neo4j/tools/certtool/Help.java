@@ -195,6 +195,9 @@ public final class Help {
                                           and no password is asked for.
               --force                     Overwrite existing files.
               --quiet                     Print only warnings and errors.
+              --verbose                   Print diagnostic detail for behaviour that is silent
+                                          otherwise, such as why the optional update-availability
+                                          notice did not run.
               --no-update-check           Do not run the automatic once-a-day check that
                                           announces a newer release. The check runs only on
                                           interactive generate/verify runs and never downloads

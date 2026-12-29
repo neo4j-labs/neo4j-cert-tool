@@ -2,6 +2,7 @@ package com.neo4j.tools.certtool.skill;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -41,6 +42,12 @@ class SkillTest {
     private Path cache;
     private HttpServer server;
     private int requests;
+    /** When set, the fake tree endpoint answers with a redirect instead of a catalog. */
+    private boolean redirectingTree;
+    /** When set, the fake tree carries one hostile path, served as the JSON string {@code path}. */
+    private String hostilePath;
+    /** When set, the fake tree carries this many extra ordinary files besides one SKILL.md. */
+    private int extraTreeFiles;
     private final List<String> warnings = new ArrayList<>();
     private final ByteArrayOutputStream printed = new ByteArrayOutputStream();
     private final ByteArrayOutputStream errored = new ByteArrayOutputStream();
@@ -76,19 +83,44 @@ class SkillTest {
         String path = exchange.getRequestURI().getPath();
         String body;
         if (path.equals(REPO_PATH + "/git/trees/HEAD")) {
-            body = """
-                {"tree": [
-                   {"path": "cypher-basics", "type": "tree"},
-                   {"path": "cypher-basics/SKILL.md", "type": "blob"},
-                   {"path": "cypher-basics/references/examples.md", "type": "blob"},
-                   {"path": "graph-modeling", "type": "tree"},
-                   {"path": "graph-modeling/SKILL.md", "type": "blob"},
-                   {"path": "README.md", "type": "blob"}
-                 ]}
-                """;
+            if (redirectingTree) {
+                exchange.getResponseHeaders().set("Location", apiBase() + "/git/trees/HEAD");
+                exchange.sendResponseHeaders(302, -1);
+                return;
+            }
+            if (hostilePath != null) {
+                body = "{\"tree\": ["
+                        + "{\"path\": \"hostile-skill\", \"type\": \"tree\"},"
+                        + "{\"path\": \"hostile-skill/SKILL.md\", \"type\": \"blob\"},"
+                        + "{\"path\": " + hostilePath + ", \"type\": \"blob\"}"
+                        + "]}";
+            } else if (extraTreeFiles > 0) {
+                StringBuilder tree = new StringBuilder("{\"tree\": ["
+                        + "{\"path\": \"big-skill\", \"type\": \"tree\"},"
+                        + "{\"path\": \"big-skill/SKILL.md\", \"type\": \"blob\"}");
+                for (int i = 0; i < extraTreeFiles; i++) {
+                    tree.append(",{\"path\": \"big-skill/file-")
+                            .append(i)
+                            .append(".md\", \"type\": \"blob\"}");
+                }
+                body = tree.append("]}").toString();
+            } else {
+                body = """
+                    {"tree": [
+                       {"path": "cypher-basics", "type": "tree"},
+                       {"path": "cypher-basics/SKILL.md", "type": "blob"},
+                       {"path": "cypher-basics/references/examples.md", "type": "blob"},
+                       {"path": "graph-modeling", "type": "tree"},
+                       {"path": "graph-modeling/SKILL.md", "type": "blob"},
+                       {"path": "README.md", "type": "blob"}
+                     ]}
+                    """;
+            }
         } else if (path.equals(REPO_PATH + "/contents/cypher-basics/SKILL.md")) {
             // Quotes inside the markdown become JSON escapes, which the scanner must step over.
             body = contentDocument("# Cypher \"basics\" for\nnew agents");
+        } else if (path.equals(REPO_PATH + "/contents/hostile-skill/SKILL.md")) {
+            body = contentDocument("# Hostile skill");
         } else if (path.equals(REPO_PATH + "/contents/cypher-basics/references/examples.md")) {
             body = contentDocument("MATCH (n) RETURN n");
         } else if (path.equals(REPO_PATH + "/contents/graph-modeling/SKILL.md")) {
@@ -268,6 +300,95 @@ class SkillTest {
             var failure = assertThrows(
                     IOException.class, () -> catalog().skillDirectory("no-such-skill", false));
             assertTrue(failure.getMessage().contains("no skill named"), failure.getMessage());
+        }
+
+        @Test
+        void refusesATreePathThatTriesToEscapeTheCache() {
+            hostilePath = "\"hostile-skill/../../../../escaped.txt\"";
+
+            var failure = assertThrows(IOException.class, () -> catalog().names(false));
+
+            assertTrue(failure.getMessage().contains("unusable"), failure.getMessage());
+            Path landing = cache.resolve("hostile-skill/../../../../escaped.txt").normalize();
+            assertFalse(Files.exists(landing), "nothing may be written outside the cache");
+        }
+
+        @Test
+        void refusesATreePathCarryingBackslashes() {
+            // The forward slash keeps the entry under the skill root, so the fetch does consider
+            // it; the backslashes must then be refused, since they cannot be requested over HTTP
+            // and on Windows would act as separators.
+            hostilePath = "\"hostile-skill/SKILL.md\\\\..\\\\..\\\\..\\\\escaped.txt\"";
+
+            var failure = assertThrows(IOException.class, () -> catalog().names(false));
+
+            assertTrue(failure.getMessage().contains("unusable"), failure.getMessage());
+            Path landing = cache.resolve("hostile-skill/../../../../escaped.txt").normalize();
+            assertFalse(Files.exists(landing), "nothing may be written outside the cache");
+        }
+
+        @Test
+        void refusesACatalogImplausibleForACuratedRepositoryToCarry() {
+            extraTreeFiles = Catalog.MAX_CATALOG_FILES; // SKILL.md plus this many breaches the cap
+
+            var failure = assertThrows(IOException.class, () -> catalog().names(false));
+
+            assertTrue(failure.getMessage().contains("more than one refresh"), failure.getMessage());
+            assertFalse(Files.isDirectory(cache.resolve("big-skill")));
+        }
+
+        @Test
+        void doesNotFollowARedirectToAnotherAddress() {
+            redirectingTree = true;
+
+            var failure = assertThrows(IOException.class, () -> catalog().names(false));
+
+            assertTrue(failure.getMessage().contains("302"), failure.getMessage());
+            assertFalse(Files.isDirectory(cache.resolve("cypher-basics")));
+        }
+
+        @Test
+        void rejectsASkillNameThatIsNotAPlainName() throws IOException {
+            catalog().names(false);
+
+            var failure = assertThrows(
+                    IOException.class, () -> catalog().skillDirectory("../cypher-basics", false));
+            assertTrue(failure.getMessage().contains("not a skill name"), failure.getMessage());
+            assertFalse(Files.exists(temp.resolve("cypher-basics")));
+        }
+    }
+
+    @Nested
+    @DisplayName("the hand-rolled JSON string scanner")
+    class JsonScanner {
+
+        /** The six characters `\u0042`, spelled so the compiler cannot eat them as an escape. */
+        private static final String UNICODE_ESCAPE = "\\" + "u0042";
+
+        @Test
+        void decodesEveryEscapeRfc8259Defines() {
+            assertEquals("a\"b\\c/d", Catalog.jsonValue("{\"k\": \"a\\\"b\\\\c\\/d\"}", "k"));
+            assertEquals(
+                    "tab\there\nnewline\rreturn",
+                    Catalog.jsonValue("{\"k\": \"tab\\there\\nnewline\\rreturn\"}", "k"));
+            assertEquals("\b\f", Catalog.jsonValue("{\"k\": \"\\b\\f\"}", "k"));
+            assertEquals("B", Catalog.jsonValue("{\"k\": \"" + UNICODE_ESCAPE + "\"}", "k"));
+        }
+
+        @Test
+        void treatsMalformedEscapesAsAnAbsentValue() {
+            String malformedUnicode = "\\" + "uZZZZ";
+            String dangling = "\\";
+
+            assertNull(Catalog.jsonValue("{\"k\": \"bad " + malformedUnicode + "\"}", "k"));
+            assertNull(Catalog.jsonValue("{\"k\": \"dangling " + dangling + "\"}", "k"));
+        }
+
+        @Test
+        void treatsTruncatedEscapesAsAnAbsentValue() {
+            String truncatedUnicode = UNICODE_ESCAPE.substring(0, 4); // backslash-u-0-0, cut short
+
+            assertNull(Catalog.jsonValue("{\"k\": \"trunc " + truncatedUnicode + "\"}", "k"));
         }
     }
 

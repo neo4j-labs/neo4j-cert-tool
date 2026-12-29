@@ -594,5 +594,29 @@ class CliTest {
             assertThrows(
                     Cli.UsageException.class, () -> parse("--node", "core1", "--agent", "cursor"));
         }
+
+        @Test
+        void rejectSkillNamesThatCouldNameAPathOutsideTheSkillDirectories() {
+            assertThrows(Cli.UsageException.class, () -> parse("skill", "install", "../evil"));
+            assertThrows(Cli.UsageException.class, () -> parse("skill", "remove", ".."));
+            assertThrows(Cli.UsageException.class, () -> parse("skill", "install", ".hidden"));
+            assertThrows(Cli.UsageException.class, () -> parse("skill", "install", "/absolute"));
+            assertThrows(Cli.UsageException.class, () -> parse("skill", "install", "bad name"));
+            assertThrows(Cli.UsageException.class, () -> parse("skill", "install", "a/b"));
+        }
+
+        @Test
+        void acceptPlainSkillNames() throws Exception {
+            Options options = parse("skill", "install", "cypher_4.0-basics");
+
+            assertEquals(
+                    java.util.Optional.of("cypher_4.0-basics"), options.skillName());
+        }
+
+        @Test
+        void verboseIsOffByDefaultAndCanBeTurnedOn() throws Exception {
+            assertFalse(parse("--node", "core1").verbose());
+            assertTrue(parse("--node", "core1", "--verbose").verbose());
+        }
     }
 }

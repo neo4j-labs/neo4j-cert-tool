@@ -40,3 +40,6 @@ certs/
 
 # ===== Local tool settings =====
 .claude/settings.local.json
+
+# ===== Local security audit =====
+security-audit/

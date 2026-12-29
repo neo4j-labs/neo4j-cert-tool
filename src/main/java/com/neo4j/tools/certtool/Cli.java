@@ -39,7 +39,7 @@ public final class Cli {
     private static final Set<String> FLAGS = Set.of(
             "install", "generate-password", "shared-password", "dry-run", "no-name-constraints",
             "force", "quiet", "help", "version", "pre-releases", "all", "refresh",
-            "no-update-check");
+            "no-update-check", "verbose");
 
     private Cli() {}
 
@@ -163,6 +163,7 @@ public final class Cli {
             case "no-name-constraints" -> draft.nameConstraints = !value;
             case "force" -> draft.force = value;
             case "quiet" -> draft.quiet = value;
+            case "verbose" -> draft.verbose = value;
             case "help" -> draft.command = Options.Command.HELP;
             case "version" -> draft.command = Options.Command.VERSION;
             default -> throw new IllegalStateException("Unhandled flag: " + name);
@@ -265,6 +266,15 @@ public final class Cli {
                 throw new UsageException(
                         "'" + word
                                 + "' names an agent, not a skill. Use --agent " + word + ".");
+            }
+            // The name is resolved under the catalog cache and every agent's skills directory, so
+            // it must be a single plain component: a traversal or absolute form must not address
+            // anything outside those trees.
+            if (!com.neo4j.tools.certtool.skill.Catalog.isCacheablePath(word)
+                    || word.contains("/")) {
+                throw new UsageException(
+                        "'" + word + "' is not a skill name. Names may contain letters, digits,"
+                                + " dot, dash and underscore, and must start with a letter or digit.");
             }
             draft.skillName = word;
             return true;
@@ -415,6 +425,7 @@ public final class Cli {
         final List<String> agents = new ArrayList<>();
         boolean refreshCatalog;
         boolean noUpdateCheck;
+        boolean verbose;
 
         Options build() throws UsageException {
             if (command == Options.Command.GENERATE) {
@@ -468,7 +479,8 @@ public final class Cli {
                     skillAll,
                     List.copyOf(agents),
                     refreshCatalog,
-                    noUpdateCheck);
+                    noUpdateCheck,
+                    verbose);
         }
 
         private void validateForUpdate() throws UsageException {
