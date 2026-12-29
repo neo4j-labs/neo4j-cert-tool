@@ -12,7 +12,7 @@ public final class Help {
 
     public static String text() {
         return """
-            neo4j-cert-tool - generate TLS certificates for a Neo4j 2025.x cluster
+            neo4j-cert-tool - generate TLS certificates for a Neo4j 2025.x, 2026.x or 2027.x cluster
 
             USAGE
               neo4j-cert-tool [generate] --node <name>[:<san>,...] ... [options]
