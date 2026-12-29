@@ -33,6 +33,26 @@ public final class Catalog {
     private static final Duration TTL = Duration.ofHours(24);
     private static final String FETCHED_AT_FILE = ".fetched-at";
 
+    /**
+     * A skill name, and one component of a repository path: letters, digits, dot, dash and
+     * underscore, not empty, not a lone {@code .} or {@code ..}, and never starting with a dot.
+     * Confining both to this repertoire is what lets a name be resolved under a directory — the
+     * cache's or an agent's — without being able to name anything outside it.
+     */
+    private static final java.util.regex.Pattern SAFE_COMPONENTS =
+            java.util.regex.Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)*");
+
+    /** Upper bound on the number of files one catalog refresh will download. */
+    static final int MAX_CATALOG_FILES = 2000;
+
+    /**
+     * Whether {@code name} is safe to resolve under a directory: one or more plain components,
+     * no traversal, no separator other than {@code /}, no hidden components.
+     */
+    public static boolean isCacheablePath(String name) {
+        return name != null && name.length() <= 4096 && SAFE_COMPONENTS.matcher(name).matches();
+    }
+
     private final String apiBase;
     private final Path cacheRoot;
     private final HttpClient client;
@@ -50,6 +70,10 @@ public final class Catalog {
         this.warn = warn;
         this.client = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(15))
+                // Explicit rather than the default: a catalog response must never hand a follow
+                // to whatever its Location names, and this keeps the property if the builder
+                // ever grows a redirect default of its own.
+                .followRedirects(HttpClient.Redirect.NEVER)
                 .build();
     }
 
@@ -62,6 +86,12 @@ public final class Catalog {
     /** One skill's files, as absolute paths under the local cache. */
     public Path skillDirectory(String name, boolean forceRefresh) throws IOException {
         refreshIfStale(forceRefresh);
+        if (!isCacheablePath(name)) {
+            throw new IOException(
+                    "'" + name + "' is not a skill name. Names may contain letters, digits, dot,"
+                            + " dash and underscore, must start with a letter or digit, and may"
+                            + " not name a path outside the cache.");
+        }
         Path directory = cacheRoot.resolve(name);
         if (!Files.isRegularFile(directory.resolve("SKILL.md"))) {
             throw new IOException(
@@ -116,6 +146,21 @@ public final class Catalog {
         if (skillFiles.isEmpty()) {
             throw new IOException("The catalog repository lists no skills");
         }
+        if (skillFiles.size() > MAX_CATALOG_FILES) {
+            throw new IOException(
+                    "The catalog lists " + skillFiles.size() + " files, more than one refresh will"
+                            + " download (" + MAX_CATALOG_FILES + "). Is this the right repository?");
+        }
+        // Every path is checked before anything is downloaded, so a catalog carrying an unusable
+        // path fails as a whole: nothing is written, and a partly valid catalog cannot be mistaken
+        // for a working one that merely had a bad day.
+        for (String path : skillFiles) {
+            // The path comes from the catalog repository's tree and is about to be used both as a
+            // URL component and as a filesystem path. Confining it to plain components keeps a
+            // hostile entry from naming anything outside the cache, independently of git's own
+            // refusal to record dot-dot components.
+            requirePathComponent(path, "catalog file path");
+        }
 
         Files.createDirectories(cacheRoot);
         for (String path : skillFiles) {
@@ -126,10 +171,27 @@ public final class Catalog {
             }
             byte[] bytes = Base64.getMimeDecoder().decode(content);
             Path target = cacheRoot.resolve(path.replace('/', java.io.File.separatorChar));
+            if (!target.normalize().startsWith(cacheRoot.normalize())) {
+                throw new IOException(
+                        "The catalog file " + path + " resolves outside the cache at " + cacheRoot);
+            }
             Files.createDirectories(target.getParent());
             Files.write(target, bytes);
         }
         Files.writeString(cacheRoot.resolve(FETCHED_AT_FILE), Instant.now().toString());
+    }
+
+    /**
+     * Rejects any name that is not a plain relative path of safe components.
+     *
+     * @throws IOException when {@code name} holds a separator other than {@code /}, a dot-dot or
+     *     dot component, a leading dot, or any character outside the safe repertoire
+     */
+    private static void requirePathComponent(String name, String what) throws IOException {
+        if (!isCacheablePath(name)) {
+            throw new IOException(
+                    "The catalog returned an unusable " + what + ": '" + name + "'");
+        }
     }
 
     /**
@@ -213,8 +275,11 @@ public final class Catalog {
      * <p>A regex cannot be used here: catalog SKILL.md files are kilobytes long and the
      * escape-aware alternation a JSON string needs overflows the stack inside the JDK's regex
      * engine. A linear scan does not.
+     *
+     * <p>Every escape RFC 8259 defines is decoded. A malformed or truncated escape treats the
+     * value as absent, like an unterminated string.
      */
-    private static String jsonValue(String json, String key) {
+    static String jsonValue(String json, String key) {
         int keyAt = json.indexOf("\"" + key + "\"");
         if (keyAt < 0) {
             return null;
@@ -231,13 +296,33 @@ public final class Catalog {
                 return value.toString();
             }
             if (c == '\\') {
+                if (i + 1 >= json.length()) {
+                    return null; // a dangling escape: unterminated, treat as absent
+                }
                 char escaped = json.charAt(++i);
-                value.append(switch (escaped) {
-                    case 'n' -> '\n';
-                    case 't' -> '\t';
-                    case 'r' -> '\r';
-                    default -> escaped; // \" \\ \/ — and base64 needs no other unescaping
-                });
+                switch (escaped) {
+                    case 'n' -> value.append('\n');
+                    case 't' -> value.append('\t');
+                    case 'r' -> value.append('\r');
+                    case 'b' -> value.append('\b');
+                    case 'f' -> value.append('\f');
+                    case 'u' -> {
+                        if (i + 4 >= json.length()) {
+                            return null; // truncated unicode escape
+                        }
+                        int codePoint = 0;
+                        for (int digitIndex = 0; digitIndex < 4; digitIndex++) {
+                            int digit = Character.digit(json.charAt(i + 1 + digitIndex), 16);
+                            if (digit < 0) {
+                                return null; // not a hex digit: malformed escape
+                            }
+                            codePoint = (codePoint << 4) | digit;
+                        }
+                        value.append((char) codePoint);
+                        i += 4;
+                    }
+                    default -> value.append(escaped); // \" \\ \/ — and base64 needs no other unescaping
+                }
                 continue;
             }
             value.append(c);

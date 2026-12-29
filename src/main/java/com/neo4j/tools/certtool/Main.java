@@ -62,7 +62,7 @@ public final class Main {
             return EXIT_USAGE;
         }
 
-        Reporter reporter = new Reporter(out, err, options.quiet());
+        Reporter reporter = new Reporter(out, err, options.quiet(), options.verbose());
         // A version change makes every installed self-skill bundle stale; interactive runs are
         // where refreshing is safe, because an agent's view of the tool surface must not move.
         // Kept off help and version, whose output should stay exact.
@@ -584,7 +584,9 @@ public final class Main {
                     version());
             notice.check().ifPresent(reporter::print);
         } catch (Exception noticeFailure) {
-            // Never let the notice break the command the user actually asked for.
+            // Never let the notice break the command the user actually asked for. --verbose says
+            // why it did not run, which is the first thing support asks about.
+            reporter.debug("The update-availability notice did not run: " + noticeFailure);
         }
     }
 
